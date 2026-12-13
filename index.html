@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>محاضر الاجتماعات</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#00796b">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{--bg:#f6f8f8;--card:#fff;--tx:#1b1f1f;--mut:#667;--pri:#00796b;--bd:#dde3e3}
+@media (prefers-color-scheme:dark){:root{--bg:#121616;--card:#1c2222;--tx:#e8eeee;--mut:#9aa;--pri:#4db6ac;--bd:#2c3535}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,"Segoe UI",Tahoma,sans-serif;background:var(--bg);color:var(--tx);padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+header{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;background:var(--pri);color:#fff;position:sticky;top:0}
+header h1{font-size:19px;margin:0}
+button{font:inherit;border:0;border-radius:12px;padding:12px 18px;background:var(--pri);color:#fff;cursor:pointer}
+button.o{background:transparent;color:var(--pri);border:1px solid var(--pri)}
+button.i{background:transparent;color:inherit;padding:6px 10px;font-size:20px}
+main{padding:14px;max-width:720px;margin:auto}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.card b{display:block}.card small{color:var(--mut)}
+.fab{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom));inset-inline-start:20px;box-shadow:0 4px 14px #0004;font-size:16px;padding:16px 22px;border-radius:30px}
+.center{text-align:center;padding:60px 10px}
+.time{font-size:64px;font-weight:300;margin:10px 0}
+.row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.tabs{display:flex;gap:8px;margin-bottom:12px}.tabs button{flex:1;background:var(--card);color:var(--tx);border:1px solid var(--bd)}.tabs button.on{background:var(--pri);color:#fff}
+h3{margin:18px 0 6px}li{margin:6px 0;line-height:1.6}
+.tr{white-space:pre-wrap;line-height:1.9;font-size:16px}
+dialog{border:0;border-radius:16px;width:min(92vw,420px);background:var(--card);color:var(--tx)}
+dialog::backdrop{background:#0008}
+label{display:block;margin:12px 0 4px;font-size:14px;color:var(--mut)}
+input,textarea{width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--bd);background:var(--bg);color:var(--tx)}
+.err{color:#c62828;margin:12px 0;line-height:1.6}
+.hide{display:none}
+</style>
+</head>
+<body>
+<header>
+  <button class="i" id="back" style="visibility:hidden">→</button>
+  <h1 id="ttl">اجتماعاتي</h1>
+  <button class="i" id="gear">⚙️</button>
+</header>
+<main>
+  <section id="home"></section>
+  <section id="record" class="hide center"></section>
+  <section id="detail" class="hide"></section>
+</main>
+<button class="fab" id="fab">🎙️ تسجيل اجتماع</button>
+
+<dialog id="set">
+  <h2 style="margin-top:0">الإعدادات</h2>
+  <label>مفتاح Gemini API</label>
+  <input id="k" type="password" autocomplete="off" placeholder="AIza...">
+  <label>اسم النموذج</label>
+  <input id="m" dir="ltr">
+  <label>مصطلحات ضريبية (مفصولة بفواصل)</label>
+  <textarea id="g" rows="4"></textarea>
+  <div class="row" style="margin-top:16px">
+    <button class="o" id="cx">إلغاء</button><button id="sv">حفظ</button>
+  </div>
+</dialog>
+
+<script>
+const $=s=>document.querySelector(s);
+const LS={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch{return d}},
+          set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+let meetings=LS.get('meetings',[]);
+let cfg=Object.assign({key:'',model:'gemini-2.5-flash',glossary:''},LS.get('cfg',{}));
+
+function h(tag,props={},...kids){const e=document.createElement(tag);
+  for(const[k,v]of Object.entries(props)){if(k==='onclick')e.onclick=v;else if(k==='class')e.className=v;else e.setAttribute(k,v)}
+  kids.flat().forEach(c=>e.append(c instanceof Node?c:document.createTextNode(c)));return e}
+
+/* ---------- views ---------- */
+let view='home';
+function go(v,title){view=v;
+  ['home','record','detail'].forEach(x=>$('#'+x).classList.toggle('hide',x!==v));
+  $('#fab').classList.toggle('hide',v!=='home');
+  $('#back').style.visibility=v==='home'?'hidden':'visible';
+  $('#ttl').textContent=title||'اجتماعاتي'}
+$('#back').onclick=()=>{if(rec&&rec.state!=='inactive'&&!confirm('سيتم فقدان التسجيل الحالي. متابعة؟'))return;cleanup();renderHome()};
+
+function renderHome(){go('home');const el=$('#home');el.replaceChildren();
+  if(!meetings.length){el.append(h('div',{class:'center'},'لا توجد اجتماعات بعد'));return}
+  meetings.forEach(m=>el.append(h('div',{class:'card'},
+    h('div',{onclick:()=>renderDetail(m),style:'flex:1;cursor:pointer'},h('b',{},m.title),h('small',{},m.date)),
+    h('button',{class:'i',onclick:()=>{if(confirm('حذف الاجتماع؟')){meetings=meetings.filter(x=>x.id!==m.id);LS.set('meetings',meetings);renderHome()}}},'🗑️'))))}
+
+function toText(m){const s=(t,l)=>l.length?`${t}:\n${l.map(x=>'- '+x).join('\n')}\n\n`:'';
+  return `${m.title}\n${m.date}\n\n${s('النقاط الرئيسية',m.points)}${s('القرارات',m.decisions)}${s('المهام',m.actions)}النص الكامل:\n${m.transcript}`}
+
+function renderDetail(m){go('detail',m.title);const el=$('#detail');el.replaceChildren();
+  const sum=h('div',{}),tr=h('div',{class:'tr hide'},m.transcript);
+  [['النقاط الرئيسية',m.points],['القرارات',m.decisions],['المهام',m.actions]].forEach(([t,l])=>{
+    if(l.length)sum.append(h('h3',{},t),h('ul',{},l.map(x=>h('li',{},x))))});
+  const b1=h('button',{class:'on'},'الملخص'),b2=h('button',{},'النص الكامل');
+  b1.onclick=()=>{b1.className='on';b2.className='';sum.classList.remove('hide');tr.classList.add('hide')};
+  b2.onclick=()=>{b2.className='on';b1.className='';tr.classList.remove('hide');sum.classList.add('hide')};
+  const share=h('button',{class:'o',onclick:async()=>{const t=toText(m);
+    if(navigator.share){try{await navigator.share({title:m.title,text:t})}catch{}}else{await navigator.clipboard.writeText(t);alert('تم النسخ')}}},'مشاركة');
+  const copy=h('button',{class:'o',onclick:async()=>{try{await navigator.clipboard.writeText(toText(m));alert('تم النسخ')}catch{alert('تعذر النسخ')}}},'نسخ');
+  el.append(h('div',{class:'row',style:'margin-bottom:12px'},share,copy),h('div',{class:'tabs'},b1,b2),sum,tr)}
+
+/* ---------- recording ---------- */
+let rec,stream,chunks=[],timer,secs=0,wake,lastBlob,mime='';
+const pick=()=>['audio/mp4','audio/webm;codecs=opus','audio/webm'].find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t))||'';
+const mmss=()=>String(Math.floor(secs/60)).padStart(2,'0')+':'+String(secs%60).padStart(2,'0');
+
+function ui(state,msg){go('record','تسجيل اجتماع');const el=$('#record');el.replaceChildren();
+  if(state==='idle')el.append(h('div',{class:'time'},'🎙️'),h('button',{onclick:start},'ابدأ التسجيل'),
+     h('p',{class:'err',style:'color:var(--mut)'},'أبقِ الشاشة مفتوحة أثناء التسجيل.'));
+  if(state==='rec'||state==='paused'){
+    el.append(h('div',{class:'time',id:'tm'},mmss()),h('p',{},state==='rec'?'جارٍ التسجيل…':'متوقف مؤقتًا'),
+      h('div',{class:'row'},
+        h('button',{class:'o',onclick:state==='rec'?pause:resume},state==='rec'?'إيقاف مؤقت':'استئناف'),
+        h('button',{onclick:finish},'إنهاء وتلخيص')))}
+  if(state==='busy')el.append(h('div',{class:'time'},'⏳'),h('p',{},'جارٍ التفريغ والتلخيص… قد يستغرق دقائق'));
+  if(state==='error')el.append(h('p',{class:'err'},msg),lastBlob?h('button',{onclick:processAudio},'إعادة المحاولة'):'')}
+
+function tick(){clearInterval(timer);timer=setInterval(()=>{secs++;const t=$('#tm');if(t)t.textContent=mmss()},1000)}
+function cleanup(){clearInterval(timer);try{stream&&stream.getTracks().forEach(t=>t.stop())}catch{}try{wake&&wake.release()}catch{}rec=null;lastBlob=null}
+
+async function start(){
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}})}
+  catch{return ui('error','صلاحية الميكروفون مرفوضة. اسمح بها من إعدادات المتصفح.')}
+  mime=pick();chunks=[];lastBlob=null;
+  rec=new MediaRecorder(stream,{mimeType:mime||undefined,audioBitsPerSecond:32000});
+  rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+  rec.start(10000);
+  try{wake=await navigator.wakeLock.request('screen')}catch{}
+  secs=0;tick();ui('rec')}
+function pause(){rec.pause();clearInterval(timer);ui('paused')}
+function resume(){rec.resume();tick();ui('rec')}
+async function finish(){
+  await new Promise(r=>{rec.onstop=r;rec.stop()});
+  const type=(rec.mimeType||mime||'audio/mp4').split(';')[0];
+  lastBlob=new Blob(chunks,{type});
+  clearInterval(timer);stream.getTracks().forEach(t=>t.stop());try{wake&&wake.release()}catch{}
+  processAudio()}
+
+/* ---------- Gemini ---------- */
+async function processAudio(){
+  ui('busy');
+  try{
+    if(!cfg.key)throw 'أدخل مفتاح Gemini من الإعدادات (⚙️) أولًا';
+    if(lastBlob.size>18*1024*1024)throw 'التسجيل كبير جدًا (أكثر من ~75 دقيقة). قسّم الاجتماع إلى جزأين.';
+    const b64=await new Promise((res,rej)=>{const f=new FileReader();f.onload=()=>res(f.result.split(',')[1]);f.onerror=rej;f.readAsDataURL(lastBlob)});
+    const prompt=`You are a meeting assistant for an Egyptian government office.
+1) Transcribe the audio verbatim. Write Arabic in Arabic script and keep the Egyptian dialect as spoken (do NOT rewrite it into formal Arabic). Keep English terms in English. Label speakers as "المتحدث 1", "المتحدث 2" only when clearly distinct. If a part is unclear write [غير واضح]; never invent content.
+2) Write the summary in Arabic (Modern Standard Arabic, concise).
+${cfg.glossary.trim()?'Spell these terms exactly as written: '+cfg.glossary:''}
+Return ONLY JSON: {"title":"short Arabic title","transcript":"full transcript","points":["key point"],"decisions":["decision"],"actions":["task — owner — deadline if mentioned"]}`;
+    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent`,{
+      method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':cfg.key},
+      body:JSON.stringify({contents:[{parts:[{text:prompt},{inline_data:{mime_type:lastBlob.type||'audio/mp4',data:b64}}]}],
+        generationConfig:{responseMimeType:'application/json',temperature:0.2}})});
+    const d=await r.json();
+    if(!r.ok)throw `Gemini ${r.status}: ${d&&d.error?d.error.message:''}`;
+    const j=JSON.parse(d.candidates[0].content.parts[0].text.replace(/```json|```/g,'').trim());
+    const L=x=>Array.isArray(x)?x.map(String):[];
+    const n=new Date(),p=v=>String(v).padStart(2,'0');
+    const m={id:String(Date.now()),title:String(j.title||'اجتماع'),transcript:String(j.transcript||''),
+      date:`${n.getFullYear()}-${p(n.getMonth()+1)}-${p(n.getDate())} ${p(n.getHours())}:${p(n.getMinutes())}`,
+      points:L(j.points),decisions:L(j.decisions),actions:L(j.actions)};
+    meetings.unshift(m);LS.set('meetings',meetings);cleanup();renderDetail(m)
+  }catch(e){ui('error',String(e&&e.message||e))}}
+
+/* ---------- settings ---------- */
+$('#gear').onclick=()=>{$('#k').value=cfg.key;$('#m').value=cfg.model;$('#g').value=cfg.glossary;$('#set').showModal()};
+$('#cx').onclick=()=>$('#set').close();
+$('#sv').onclick=()=>{cfg={key:$('#k').value.trim(),model:$('#m').value.trim()||'gemini-2.5-flash',glossary:$('#g').value.trim()};
+  LS.set('cfg',cfg);$('#set').close()};
+$('#fab').onclick=()=>ui('idle');
+
+renderHome();
+if(!cfg.key)setTimeout(()=>$('#gear').click(),400);
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
